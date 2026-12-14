@@ -154,6 +154,8 @@
   <label class="q">Clave de envío <small>(la misma del script)</small></label>
   <input id="cfgClave" style="font-size:18px">
   <button class="btn ok full" onclick="guardarAjustes()">Guardar ajustes</button>
+  <button class="btn full" onclick="diagnostico()">🩺 Revisar conexión con la hoja</button>
+  <div id="diagRes" class="nota"></div>
   <h2>Copias y Excel</h2>
   <button class="btn full" onclick="exportarCSV()">📤 Mandar todo en Excel (CSV)</button>
   <button class="btn full" onclick="exportarRespaldo()">💾 Copia de seguridad (archivo)</button>
@@ -167,7 +169,7 @@
 
 <script>
 /* ============ DATOS ============ */
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 /* ===== DATOS DE FÁBRICA (Juli: pegue aquí la URL /exec y la clave del script) ===== */
 const HOJA_URL   = 'https://script.google.com/macros/s/AKfycbzfoutSD-GSr4y9kAe6t39Bcer1Eg7bFPyqU9KFmw5OVeQY7lDskFQyIEn82pFi4-k28Q/exec';
 const HOJA_CLAVE = 'Moras2027';
@@ -523,7 +525,10 @@ async function sincronizar(manual) {
     ultimoError = '';
     if (manual) alert('✅ Enviado: ' + j.ids.length + ' registros.');
   } catch (e) {
-    ultimoError = /fetch|network|Failed/i.test(e.message) ? 'señal débil' : e.message;
+    ultimoError = !navigator.onLine ? 'sin señal'
+      : /fetch|network|Failed|Load failed/i.test(e.message) ? 'la hoja no respondió; revise en Ajustes → Revisar conexión'
+      : /JSON|token/i.test(e.message) ? 'la hoja respondió algo raro; revise en Ajustes → Revisar conexión'
+      : e.message;
     if (manual) alert('No se pudo enviar. Intente más tarde.\n(' + e.message + ')');
   } finally {
     enviando = false;
@@ -534,6 +539,38 @@ async function sincronizar(manual) {
 window.addEventListener('online', () => sincronizar(false));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(false); });
 setInterval(() => { if (regs.some(r => !r.enviado)) sincronizar(false); }, 60 * 1000);
+
+/* ============ DIAGNÓSTICO ============ */
+async function diagnostico() {
+  const url = $('cfgUrl').value.trim(), clave = $('cfgClave').value.trim(), out = $('diagRes');
+  const L = []; const pinta = () => out.innerHTML = L.join('<br>');
+  const paso = t => { L.push(t); pinta(); };
+  paso('Versión de la app: ' + VERSION);
+  paso((navigator.onLine ? '✅' : '❌') + ' Internet en el celular: ' + (navigator.onLine ? 'sí' : 'no'));
+  if (!url) { paso('❌ No hay enlace de la hoja.'); return; }
+  paso('Enlace en uso: <span style="word-break:break-all">…' + esc(url.slice(-30)) + '</span>');
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url))
+    paso('⚠️ El enlace debe empezar por https://script.google.com/macros/s/ y terminar en /exec (no /dev).');
+  const leer = async r => { const t = await r.text(); try { return JSON.parse(t); } catch (_) { throw new Error('La hoja respondió algo que no es de la app: ' + t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)); } };
+  // Paso 1: ¿la hoja contesta?
+  try {
+    const j = await leer(await fetch(url));
+    paso('✅ La hoja contesta: ' + esc(j.mensaje || JSON.stringify(j)));
+  } catch (e) {
+    paso('❌ La hoja no contesta (' + esc(e.message) + ').');
+    paso('👉 Casi siempre es el permiso del script: en Apps Script, Implementar → Gestionar implementaciones → lápiz → "Quién tiene acceso: Cualquier persona" (no "Cualquier persona con cuenta de Google") y "Ejecutar como: Yo". Guarde y vuelva a probar.');
+    return;
+  }
+  // Paso 2: ¿la clave coincide? (envío vacío, no escribe nada en la hoja)
+  try {
+    const j = await leer(await fetch(url, { method: 'POST', body: JSON.stringify({ clave, registros: [] }) }));
+    if (j.ok) paso('✅ La clave coincide. Todo listo para enviar.');
+    else paso('❌ La hoja dice: ' + esc(j.error) + (j.error === 'clave incorrecta' ? '. La clave de aquí debe ser igual a CLAVE en el script.' : ''));
+  } catch (e) { paso('❌ Falló el envío de prueba (' + esc(e.message) + ').'); return; }
+  const pend = regs.filter(r => !r.enviado).length;
+  if (url === cfg.url && clave === cfg.clave) { paso(pend + ' registros pendientes de envío.'); if (pend) sincronizar(true); }
+  else paso('👉 El enlace o la clave de arriba cambiaron: toque "Guardar ajustes" para usarlos.');
+}
 
 /* ============ EXPORTAR ============ */
 const COLS = ['fecha', 'tipo', 'quien', 'campesino', 'cultivo', 'comprador', 'categoria', 'destino', 'kilos', 'precio', 'total', 'pago', 'recibo', 'soporte', 'nota', 'idCompra', 'fechaCompra', 'pagadoEl', 'id', 'creado'];
@@ -571,6 +608,7 @@ function abrirAjustes() {
   $('cfgCultivos').value = cfg.cultivos.join('\n'); $('cfgCompradores').value = cfg.compradores.join('\n');
   $('cfgUvt').value = cfg.uvt; $('cfgUrl').value = cfg.url; $('cfgClave').value = cfg.clave;
   $('infoVersion').textContent = 'Versión ' + VERSION + ' · ' + regs.length + ' registros en este celular';
+  $('diagRes').innerHTML = '';
   ir('ajustes');
 }
 function guardarAjustes() {
