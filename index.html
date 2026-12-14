@@ -115,6 +115,7 @@
     <div class="ic">✅</div>
     <p><b>¡Quedó anotado!</b></p>
     <p id="hechoTxt"></p>
+    <p id="hechoEnvio" class="estado"></p>
     <button class="btn prim full" onclick="ir('inicio')">Volver al inicio</button>
   </div>
 </section>
@@ -166,7 +167,7 @@
 
 <script>
 /* ============ DATOS ============ */
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 /* ===== DATOS DE FÁBRICA (Juli: pegue aquí la URL /exec y la clave del script) ===== */
 const HOJA_URL   = 'https://script.google.com/macros/s/AKfycbzfoutSD-GSr4y9kAe6t39Bcer1Eg7bFPyqU9KFmw5OVeQY7lDskFQyIEn82pFi4-k28Q/exec';
 const HOJA_CLAVE = 'Moras2027';
@@ -224,6 +225,7 @@ function ir(v) {
   if (v === 'resumen') pintarResumen();
   if (v === 'lista') pintarLista();
   if (v === 'pendientes') pintarPendientes();
+  if (v === 'hecho') pintarEstadoEnvio();
   window.scrollTo(0, 0);
 }
 
@@ -237,8 +239,12 @@ function pintarInicio() {
   const pend = regs.filter(r => !r.enviado).length;
   if (!cfg.url) {
     $('avisoEnvio').innerHTML = `<div class="aviso pend">📱 Todo queda guardado en este celular.</div>`;
+  } else if (pend && enviando) {
+    $('avisoEnvio').innerHTML = `<div class="aviso pend">☁️ <div>Enviando <b>${pend}</b> a la hoja…</div></div>`;
+  } else if (pend && ultimoError) {
+    $('avisoEnvio').innerHTML = `<div class="aviso mal">⚠️ <div><b>${pend}</b> sin enviar a la hoja.<div class="estado">No se pudo enviar: ${esc(ultimoError)}. Se vuelve a intentar solo.</div></div><button class="btn" onclick="sincronizar(true)">Reintentar</button></div>`;
   } else if (pend) {
-    $('avisoEnvio').innerHTML = `<div class="aviso pend">⏳ <div><b>${pend}</b> sin enviar a la hoja.<div class="estado">Se envían solos cuando haya señal.</div></div><button class="btn" onclick="sincronizar(true)">Enviar</button></div>`;
+    $('avisoEnvio').innerHTML = `<div class="aviso pend">📱 <div><b>${pend}</b> guardados en el celular.<div class="estado">${navigator.onLine ? 'Se están enviando solos a la hoja.' : 'Sin señal. Se envían solos cuando vuelva.'}</div></div></div>`;
   } else {
     $('avisoEnvio').innerHTML = regs.length ? `<div class="aviso ok">☁️ Todo enviado a la hoja.</div>` : '';
   }
@@ -489,13 +495,24 @@ function marcarPagado(id, medio) {
 }
 
 /* ============ ENVÍO A LA HOJA DE GOOGLE ============ */
-let enviando = false;
+let enviando = false, ultimoError = '';
+function pintarEstadoEnvio() {
+  const el = $('hechoEnvio'); if (el) {
+    const pend = regs.filter(r => !r.enviado).length;
+    el.textContent = !cfg.url ? '📱 Guardado en este celular.'
+      : enviando ? '☁️ Enviando a la hoja…'
+      : !pend ? '☁️ Ya quedó en la hoja.'
+      : ultimoError ? '⚠️ Guardado en el celular. No se pudo enviar (' + ultimoError + '); se vuelve a intentar solo.'
+      : '📱 Guardado en el celular. Se envía solo cuando haya señal.';
+  }
+  if (!$('v-inicio').classList.contains('oculto')) pintarInicio();
+}
 async function sincronizar(manual) {
   if (!cfg.url || enviando) { if (manual && !cfg.url) alert('Falta configurar la hoja en Ajustes.'); return; }
   const pend = regs.filter(r => !r.enviado);
-  if (!pend.length) return;
-  if (!navigator.onLine) { if (manual) alert('No hay señal. Se envían solos cuando vuelva.'); return; }
-  enviando = true;
+  if (!pend.length) { pintarEstadoEnvio(); return; }
+  if (!navigator.onLine) { if (manual) alert('No hay señal. Se envían solos cuando vuelva.'); pintarEstadoEnvio(); return; }
+  enviando = true; pintarEstadoEnvio();
   try {
     const resp = await fetch(cfg.url, { method:'POST', body: JSON.stringify({ clave: cfg.clave, registros: pend }) });
     const j = await resp.json();
@@ -503,16 +520,20 @@ async function sincronizar(manual) {
     const okIds = new Set(j.ids);
     regs.forEach(r => { if (okIds.has(r.id)) r.enviado = true; });
     guardarTodo();
+    ultimoError = '';
     if (manual) alert('✅ Enviado: ' + j.ids.length + ' registros.');
   } catch (e) {
+    ultimoError = /fetch|network|Failed/i.test(e.message) ? 'señal débil' : e.message;
     if (manual) alert('No se pudo enviar. Intente más tarde.\n(' + e.message + ')');
   } finally {
     enviando = false;
-    if (!$('v-inicio').classList.contains('oculto')) pintarInicio();
+    pintarEstadoEnvio();
   }
 }
+// Envío automático: al guardar, al abrir la app, al volver la señal y cada minuto si queda algo pendiente.
 window.addEventListener('online', () => sincronizar(false));
-setInterval(() => sincronizar(false), 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(false); });
+setInterval(() => { if (regs.some(r => !r.enviado)) sincronizar(false); }, 60 * 1000);
 
 /* ============ EXPORTAR ============ */
 const COLS = ['fecha', 'tipo', 'quien', 'campesino', 'cultivo', 'comprador', 'categoria', 'destino', 'kilos', 'precio', 'total', 'pago', 'recibo', 'soporte', 'nota', 'idCompra', 'fechaCompra', 'pagadoEl', 'id', 'creado'];
