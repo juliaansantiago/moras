@@ -63,6 +63,14 @@
   .tabs .chip { flex:1; text-align:center; }
   .nota { font-size:15px; color:var(--gris); margin-top:6px; }
   textarea { font-size:18px; min-height:120px; }
+  .btn-pend { width:100%; margin-top:14px; border:0; border-radius:22px; padding:18px 16px; font-size:22px; font-weight:700; background:var(--amarillo); color:#3e2a00; display:flex; align-items:center; gap:12px; box-shadow:0 3px 8px rgba(0,0,0,.15); text-align:left; }
+  .btn-pend.cero { background:#eee; color:#777; box-shadow:none; }
+  .btn-pend .ic { font-size:40px; }
+  .btn-pend small { display:block; font-size:17px; font-weight:500; }
+  .pend-card .quien { font-size:22px; font-weight:800; }
+  .pend-card .monto { font-size:30px; font-weight:800; color:var(--mora); margin:4px 0; }
+  .pend-card .pagar { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .pend-card .pagar button { border:0; border-radius:14px; padding:16px 6px; font-size:19px; font-weight:700; background:var(--verde); color:#fff; }
 </style>
 </head>
 <body>
@@ -85,6 +93,7 @@
     <button class="btn-tipo venta" onclick="abrirForm('venta')"><span class="ic">🚚</span>Vendimos</button>
     <button class="btn-tipo gasto" onclick="abrirForm('gasto')"><span class="ic">💸</span>Gastamos</button>
   </div>
+  <button id="btnPend" class="btn-pend" onclick="ir('pendientes')"></button>
   <div id="avisoEnvio"></div>
   <div id="avisoEfectivo"></div>
   <div class="fila-btns">
@@ -114,6 +123,11 @@
 <section id="v-resumen" class="oculto">
   <div class="tabs" id="tabsPeriodo"></div>
   <div id="resumenCuerpo"></div>
+</section>
+
+<!-- PAGOS PENDIENTES -->
+<section id="v-pendientes" class="oculto">
+  <div id="pendCuerpo"></div>
 </section>
 
 <!-- LISTA -->
@@ -152,11 +166,15 @@
 
 <script>
 /* ============ DATOS ============ */
-const VERSION = '1.0.0';
+const VERSION = '1.2.0';
+/* ===== DATOS DE FÁBRICA (Juli: pegue aquí la URL /exec y la clave del script) ===== */
+const HOJA_URL   = '';
+const HOJA_CLAVE = '';
+const QUIENES    = ['Enelia', 'Dago', 'Yonier'];
 const K_REG = 'moras_registros', K_CFG = 'moras_config';
 const DEF_CFG = {
-  quien: ['Papá', 'Mamá'],
-  campesinos: ['Vecino 1', 'Vecino 2'],
+  quien: QUIENES,
+  campesinos: [],
   cultivos: ['Cultivo 1', 'Cultivo 2'],
   compradores: ['Asofruvor'],
   uvt: 55673,             // UVT 2027 PROPUESTA por la DIAN (proyecto de resolución nov-2026). Confirmar.
@@ -167,13 +185,19 @@ const TIPOS = {
   compra:  { nombre:'Compré mora', ic:'🛒', color:'compra' },
   cosecha: { nombre:'Cosechamos',  ic:'🌱', color:'cosecha' },
   venta:   { nombre:'Vendimos',    ic:'🚚', color:'venta' },
-  gasto:   { nombre:'Gastamos',    ic:'💸', color:'gasto' }
+  gasto:   { nombre:'Gastamos',    ic:'💸', color:'gasto' },
+  pago:    { nombre:'Pagamos lo pendiente', ic:'✅', color:'compra' }
 };
 const PAGOS = ['Nequi', 'Daviplata', 'Transferencia', 'Efectivo', 'Pendiente'];
 const CAT_GASTO = ['Jornales', 'Abono / insumos', 'Fumigación', 'Transporte', 'Canastillas / empaque', 'Herramientas', 'Otro'];
 
 let cfg = Object.assign({}, DEF_CFG, leer(K_CFG, {}));
 let regs = leer(K_REG, []);
+// Celulares que ya tenían la app: completar con los datos de fábrica sin borrar lo que configuraron
+if (!cfg.url) cfg.url = HOJA_URL;
+if (!cfg.clave) cfg.clave = HOJA_CLAVE;
+if (JSON.stringify(cfg.quien) === JSON.stringify(['Papá', 'Mamá'])) cfg.quien = QUIENES;
+cfg.campesinos = cfg.campesinos.filter(c => !/^Vecino \d$/.test(c));
 function leer(k, def) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? def : v; } catch(e) { return def; } }
 function guardarTodo() { localStorage.setItem(K_REG, JSON.stringify(regs)); localStorage.setItem(K_CFG, JSON.stringify(cfg)); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
@@ -191,14 +215,15 @@ function fechaBonita(iso) { const [y, m, d] = iso.split('-'); return d + '/' + m
 
 /* ============ NAVEGACIÓN ============ */
 function ir(v) {
-  ['inicio', 'form', 'hecho', 'resumen', 'lista', 'ajustes'].forEach(x => $('v-' + x).classList.toggle('oculto', x !== v));
+  ['inicio', 'form', 'hecho', 'resumen', 'lista', 'ajustes', 'pendientes'].forEach(x => $('v-' + x).classList.toggle('oculto', x !== v));
   $('btnAtras').classList.toggle('oculto', v === 'inicio');
   $('btnAjustes').classList.toggle('oculto', v !== 'inicio');
-  const t = { inicio:'🍇 Cuentas Moras', resumen:'📊 Cómo vamos', lista:'📋 Lo anotado', ajustes:'⚙️ Ajustes', hecho:'Listo' };
+  const t = { inicio:'🍇 Cuentas Moras', resumen:'📊 Cómo vamos', lista:'📋 Lo anotado', ajustes:'⚙️ Ajustes', hecho:'Listo', pendientes:'⏳ Pagos pendientes' };
   if (t[v]) $('titulo').textContent = t[v];
   if (v === 'inicio') pintarInicio();
   if (v === 'resumen') pintarResumen();
   if (v === 'lista') pintarLista();
+  if (v === 'pendientes') pintarPendientes();
   window.scrollTo(0, 0);
 }
 
@@ -206,6 +231,9 @@ function ir(v) {
 function pintarInicio() {
   $('quienChips').innerHTML = cfg.quien.map((q, n) =>
     `<button class="chip ${q === cfg.quienActual ? 'sel' : ''}" onclick="elegirQuien(${n})">${esc(q)}</button>`).join('');
+  const pp = pendientesDePago(), totPP = pp.reduce((a, r) => a + r.total, 0);
+  $('btnPend').className = 'btn-pend' + (pp.length ? '' : ' cero');
+  $('btnPend').innerHTML = `<span class="ic">⏳</span><span>Pagos pendientes${pp.length ? ` (${pp.length})` : ''}<small>${pp.length ? 'Debemos ' + pesos(totPP) + '. Toque aquí cuando ya les pague.' : 'No le debemos a nadie 👍'}</small></span>`;
   const pend = regs.filter(r => !r.enviado).length;
   if (!cfg.url) {
     $('avisoEnvio').innerHTML = `<div class="aviso pend">📱 Todo queda guardado en este celular.</div>`;
@@ -282,7 +310,7 @@ function abrirForm(tipo, conservar) {
   $('formCuerpo').innerHTML = h;
   $('totalBox').classList.toggle('oculto', tipo === 'cosecha');
   calcular();
-  ['inicio', 'hecho', 'resumen', 'lista', 'ajustes'].forEach(x => $('v-' + x).classList.add('oculto'));
+  ['inicio', 'hecho', 'resumen', 'lista', 'ajustes', 'pendientes'].forEach(x => $('v-' + x).classList.add('oculto'));
   $('v-form').classList.remove('oculto'); $('btnAtras').classList.remove('oculto'); $('btnAjustes').classList.add('oculto');
   if (!conservar) window.scrollTo(0, 0);
 }
@@ -336,7 +364,7 @@ function guardar() {
   if (avisos.length && !confirm('Revise: ' + avisos.join(', ') + '.\n\n¿Guardar así?')) return;
   regs.push(r); guardarTodo();
   let msg = '';
-  if (r.tipo === 'compra') msg = `${esc(r.campesino)}: ${kg(r.kilos)} × ${pesos(r.precio)} = <b>${pesos(r.total)}</b>` + (r.pago === 'Pendiente' ? '<br>⏳ Recuerde pagarle hoy por Nequi.' : '') + (r.recibo ? `<br>🧾 Recibo N° ${esc(r.recibo)}` : '');
+  if (r.tipo === 'compra') msg = `${esc(r.campesino)}: ${kg(r.kilos)} × ${pesos(r.precio)} = <b>${pesos(r.total)}</b>` + (r.pago === 'Pendiente' ? '<br>⏳ Recuerde pagarle hoy por Nequi.<br>Cuando le pague, márquelo en <b>Pagos pendientes</b>.' : '') + (r.recibo ? `<br>🧾 Recibo N° ${esc(r.recibo)}` : '');
   if (r.tipo === 'cosecha') msg = `${esc(r.cultivo)}: <b>${kg(r.kilos)}</b>`;
   if (r.tipo === 'venta') msg = `${esc(r.comprador)}: ${kg(r.kilos)} × ${pesos(r.precio)} = <b>${pesos(r.total)}</b>`;
   if (r.tipo === 'gasto') msg = `${esc(r.categoria)}: <b>${pesos(r.valor)}</b>` + (r.soporte === 'No' ? '<br>🧾 Si puede, pida recibo.' : '');
@@ -415,6 +443,8 @@ function pintarLista() {
     if (r.tipo === 'cosecha') d = `${esc(r.cultivo)} · <b>${kg(r.kilos)}</b>`;
     if (r.tipo === 'venta') d = `${esc(r.comprador)} · ${kg(r.kilos)} · <b>${pesos(r.total)}</b>`;
     if (r.tipo === 'gasto') d = `${esc(r.categoria)} · <b>${pesos(r.valor)}</b>`;
+    if (r.tipo === 'pago') d = `Pagamos a ${esc(r.campesino)} · <b>${pesos(r.total)}</b> · ${esc(r.pago)}`;
+    if (r.tipo === 'compra' && r.pagadoEl) d += ` <span class="estado">(debía, pagado el ${fechaBonita(r.pagadoEl)})</span>`;
     return `<div class="tarjeta reg"><span class="ic">${T.ic}</span><div class="txt">${fechaBonita(r.fecha)} · ${esc(r.quien)}<br>${d}
       <div class="estado">${r.enviado ? '☁️ Enviado' : '⏳ Sin enviar'}</div></div>
       ${r.enviado ? '' : `<button onclick="borrar('${r.id}')">🗑️ Borrar</button>`}</div>`;
@@ -422,7 +452,40 @@ function pintarLista() {
 }
 function borrar(id) {
   if (!confirm('¿Seguro que quiere borrar este registro?')) return;
-  regs = regs.filter(r => r.id !== id); guardarTodo(); pintarLista();
+  const r = regs.find(x => x.id === id);
+  if (r && r.tipo === 'compra' && r.pagadoEl) { alert('Esta compra ya se marcó como pagada. Primero borre el pago.'); return; }
+  if (r && r.tipo === 'pago') { const c = regs.find(x => x.id === r.idCompra); if (c) { c.pago = 'Pendiente'; delete c.pagadoEl; } }
+  regs = regs.filter(x => x.id !== id); guardarTodo(); pintarLista();
+}
+
+/* ============ PAGOS PENDIENTES ============ */
+function pendientesDePago() { return regs.filter(r => r.tipo === 'compra' && r.pago === 'Pendiente').sort((a, b) => a.fecha.localeCompare(b.fecha)); }
+function pintarPendientes() {
+  const pp = pendientesDePago();
+  if (!pp.length) { $('pendCuerpo').innerHTML = '<div class="hecho"><div class="ic">👍</div><p>No hay pagos pendientes.</p></div>'; return; }
+  const hoy = hoyISO();
+  $('pendCuerpo').innerHTML = '<p class="nota">Toque cómo le pagó. Solo cuando ya le haya pagado.</p>' + pp.map(r => {
+    const dias = Math.round((new Date(hoy) - new Date(r.fecha)) / 864e5);
+    return `<div class="tarjeta pend-card">
+      <div class="quien">👤 ${esc(r.campesino)}</div>
+      <div class="monto">${pesos(r.total)}</div>
+      <div class="estado">${fechaBonita(r.fecha)} · ${kg(r.kilos)} · Recibo ${esc(r.recibo || '—')}${dias > 0 ? ` · <b style="color:var(--rojo)">hace ${dias} día${dias > 1 ? 's' : ''}</b>` : ' · hoy'}</div>
+      <div class="pagar">${['Nequi', 'Daviplata', 'Transferencia', 'Efectivo'].map(m => `<button onclick="marcarPagado('${r.id}','${m}')">✅ ${m}</button>`).join('')}</div>
+    </div>`;
+  }).join('');
+}
+function marcarPagado(id, medio) {
+  const c = regs.find(r => r.id === id); if (!c) return;
+  if (!cfg.quienActual) { alert('Primero toque su nombre en el inicio.'); return; }
+  if (!confirm(`¿Ya le pagó ${pesos(c.total)} a ${c.campesino} por ${medio}?`)) return;
+  const hoy = hoyISO();
+  c.pago = medio; c.pagadoEl = hoy;
+  regs.push({ id: nuevoId(), tipo: 'pago', fecha: hoy, quien: cfg.quienActual, creado: new Date().toISOString(), enviado: false,
+              idCompra: c.id, fechaCompra: c.fecha, campesino: c.campesino, total: c.total, pago: medio, recibo: c.recibo });
+  guardarTodo();
+  $('hechoTxt').innerHTML = `Pago a ${esc(c.campesino)}: <b>${pesos(c.total)}</b> por ${esc(medio)}`;
+  ir('hecho');
+  sincronizar(false);
 }
 
 /* ============ ENVÍO A LA HOJA DE GOOGLE ============ */
@@ -452,7 +515,7 @@ window.addEventListener('online', () => sincronizar(false));
 setInterval(() => sincronizar(false), 5 * 60 * 1000);
 
 /* ============ EXPORTAR ============ */
-const COLS = ['fecha', 'tipo', 'quien', 'campesino', 'cultivo', 'comprador', 'categoria', 'destino', 'kilos', 'precio', 'total', 'pago', 'recibo', 'soporte', 'nota', 'id', 'creado'];
+const COLS = ['fecha', 'tipo', 'quien', 'campesino', 'cultivo', 'comprador', 'categoria', 'destino', 'kilos', 'precio', 'total', 'pago', 'recibo', 'soporte', 'nota', 'idCompra', 'fechaCompra', 'pagadoEl', 'id', 'creado'];
 function hacerCSV() {
   const celda = v => { if (typeof v === 'number') return String(v).replace('.', ','); const s = String(v == null ? '' : v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const filas = [...regs].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(r => COLS.map(c => celda(r[c])).join(';'));
