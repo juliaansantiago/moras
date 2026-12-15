@@ -169,15 +169,19 @@
 
 <script>
 /* ============ DATOS ============ */
-const VERSION = '1.3.2';
+const VERSION = '1.4.0';
 /* ===== DATOS DE FÁBRICA (Juli: pegue aquí la URL /exec y la clave del script) ===== */
 const HOJA_URL   = 'https://script.google.com/macros/s/AKfycbzfoutSD-GSr4y9kAe6t39Bcer1Eg7bFPyqU9KFmw5OVeQY7lDskFQyIEn82pFi4-k28Q/exec';
 const HOJA_CLAVE = 'Moras2027';
 const QUIENES    = ['Enelia', 'Dago', 'Yonier'];
+// Productores de la vereda (lista de Juli, dic-2026). Si se cambia esta lista, suba LISTA_V para que llegue a los celulares.
+const CAMPESINOS = ['Dagoberto M.B.', 'Daniela Ordóñez', 'Darío Guaca', 'Ermila Ñañez', 'Gilberto Ordóñez', 'Luz Marina Ordóñez',
+  'Marisela Muñoz', 'Mireya Muñoz', 'Orlando Leitón', 'Rudesindo Muñoz', 'Víctor Andrés Ñañez', 'Yoali Natalia Muñoz', 'Yonier Alejandro Mapallo'];
+const LISTA_V = 1;
 const K_REG = 'moras_registros', K_CFG = 'moras_config';
 const DEF_CFG = {
   quien: QUIENES,
-  campesinos: [],
+  campesinos: CAMPESINOS.slice(),
   cultivos: ['Cultivo 1', 'Cultivo 2'],
   compradores: ['Asofruvor'],
   uvt: 55673,             // UVT 2027 PROPUESTA por la DIAN (proyecto de resolución nov-2026). Confirmar.
@@ -201,6 +205,12 @@ if (!cfg.url) cfg.url = HOJA_URL;
 if (!cfg.clave) cfg.clave = HOJA_CLAVE;
 if (JSON.stringify(cfg.quien) === JSON.stringify(['Papá', 'Mamá'])) cfg.quien = QUIENES;
 cfg.campesinos = cfg.campesinos.filter(c => !/^Vecino \d$/.test(c));
+if ((cfg.listaV || 0) < LISTA_V) {   // agrega los productores de fábrica que falten, sin borrar los que ya anotaron
+  const ya = new Set(cfg.campesinos.map(c => c.toLowerCase()));
+  CAMPESINOS.forEach(c => { if (!ya.has(c.toLowerCase())) cfg.campesinos.push(c); });
+  cfg.listaV = LISTA_V;
+  localStorage.setItem(K_CFG, JSON.stringify(cfg));
+}
 function leer(k, def) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? def : v; } catch(e) { return def; } }
 function guardarTodo() { localStorage.setItem(K_REG, JSON.stringify(regs)); localStorage.setItem(K_CFG, JSON.stringify(cfg)); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
