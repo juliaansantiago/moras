@@ -169,7 +169,7 @@
 
 <script>
 /* ============ DATOS ============ */
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 /* ===== DATOS DE FÁBRICA (Juli: pegue aquí la URL /exec y la clave del script) ===== */
 const HOJA_URL   = 'https://script.google.com/macros/s/AKfycbzfoutSD-GSr4y9kAe6t39Bcer1Eg7bFPyqU9KFmw5OVeQY7lDskFQyIEn82pFi4-k28Q/exec';
 const HOJA_CLAVE = 'Moras2027';
@@ -201,6 +201,7 @@ const CAT_GASTO = ['Jornales', 'Abono / insumos', 'Fumigación', 'Transporte', '
 
 let cfg = Object.assign({}, DEF_CFG, leer(K_CFG, {}));
 let regs = leer(K_REG, []);
+let regsHoja = leer('moras_hoja', []), hojaHora = localStorage.getItem('moras_hoja_hora') || '';
 // Celulares que ya tenían la app: completar con los datos de fábrica sin borrar lo que configuraron
 if (!cfg.url) cfg.url = HOJA_URL;
 if (!cfg.clave) cfg.clave = HOJA_CLAVE;
@@ -217,6 +218,15 @@ if ((cfg.listaV || 0) < LISTA_V) {   // agrega los productores de fábrica que f
 function leer(k, def) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? def : v; } catch(e) { return def; } }
 function guardarTodo() { localStorage.setItem(K_REG, JSON.stringify(regs)); localStorage.setItem(K_CFG, JSON.stringify(cfg)); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+/* Todo lo registrado: lo que bajó de la hoja (todos los celulares) + lo de este celular que aún no llega */
+function todos() {
+  const m = new Map();
+  regsHoja.forEach(r => m.set(r.id, r));
+  regs.forEach(r => m.set(r.id, r));
+  return [...m.values()];
+}
+function guardarHoja() { localStorage.setItem('moras_hoja', JSON.stringify(regsHoja)); }
 
 /* ============ UTILIDADES ============ */
 const $ = id => document.getElementById(id);
@@ -237,9 +247,9 @@ function ir(v) {
   const t = { inicio:'🍇 Cuentas Moras', resumen:'📊 Cómo vamos', lista:'📋 Lo anotado', ajustes:'⚙️ Ajustes', hecho:'Listo', pendientes:'⏳ Pagos pendientes' };
   if (t[v]) $('titulo').textContent = t[v];
   if (v === 'inicio') pintarInicio();
-  if (v === 'resumen') pintarResumen();
+  if (v === 'resumen') { pintarResumen(); descargarHoja(); }
   if (v === 'lista') pintarLista();
-  if (v === 'pendientes') pintarPendientes();
+  if (v === 'pendientes') { pintarPendientes(); descargarHoja(); }
   if (v === 'hecho') pintarEstadoEnvio();
   window.scrollTo(0, 0);
 }
@@ -266,7 +276,7 @@ function pintarInicio() {
   // Alerta efectivo por campesino en el año
   const tope = 100 * (cfg.uvt || 0), anio = hoyISO().slice(0, 4);
   const ef = {};
-  regs.filter(r => r.tipo === 'compra' && r.pago === 'Efectivo' && r.fecha.startsWith(anio))
+  todos().filter(r => r.tipo === 'compra' && r.pago === 'Efectivo' && r.fecha.startsWith(anio))
       .forEach(r => ef[r.campesino] = (ef[r.campesino] || 0) + r.total);
   const altos = Object.entries(ef).filter(([, v]) => v >= tope * 0.8).sort((a, b) => b[1] - a[1]);
   $('avisoEfectivo').innerHTML = altos.map(([c, v]) =>
@@ -422,10 +432,13 @@ function pintarResumen() {
   $('tabsPeriodo').innerHTML = [['semana', 'Semana'], ['mes', 'Mes'], ['anio', 'Año']].map(([k, n]) =>
     `<button class="chip ${periodo === k ? 'sel' : ''}" onclick="periodo='${k}';pintarResumen()">${n}</button>`).join('');
   const [a, b] = rango(periodo);
-  const i = calcularIndicadores(regs.filter(r => r.fecha >= a && r.fecha <= b));
+  const i = calcularIndicadores(todos().filter(r => r.fecha >= a && r.fecha <= b));
+  const origen = cfg.url && hojaHora
+    ? `☁️ Incluye lo de <b>todos los celulares</b>. Actualizado: ${new Date(hojaHora).toLocaleString('es-CO', { day:'2-digit', month:'2-digit', hour:'numeric', minute:'2-digit' })}`
+    : '📱 Por ahora solo lo de este celular. Con señal se trae lo de todos.';
   const pct = v => v == null ? '—' : Math.round(v) + '%';
   $('resumenCuerpo').innerHTML = `
-    <p class="nota">Del ${fechaBonita(a)} al ${fechaBonita(b)}</p>
+    <p class="nota">Del ${fechaBonita(a)} al ${fechaBonita(b)}<br>${origen}</p>
     <div class="kpi ancho" style="text-align:center"><div class="t">GANANCIA (ventas − compras − gastos)</div>
       <div class="v ${i.gan >= 0 ? 'pos' : 'neg'}" style="font-size:36px">${pesos(i.gan)}</div></div>
     <h2>⚖️ Kilos</h2>
@@ -475,12 +488,15 @@ function borrar(id) {
   if (!confirm('¿Seguro que quiere borrar este registro?')) return;
   const r = regs.find(x => x.id === id);
   if (r && r.tipo === 'compra' && r.pagadoEl) { alert('Esta compra ya se marcó como pagada. Primero borre el pago.'); return; }
-  if (r && r.tipo === 'pago') { const c = regs.find(x => x.id === r.idCompra); if (c) { c.pago = 'Pendiente'; delete c.pagadoEl; } }
+  if (r && r.tipo === 'pago') { const c = regs.find(x => x.id === r.idCompra) || regsHoja.find(x => x.id === r.idCompra); if (c) { c.pago = 'Pendiente'; delete c.pagadoEl; guardarHoja(); } }
   regs = regs.filter(x => x.id !== id); guardarTodo(); pintarLista();
 }
 
 /* ============ PAGOS PENDIENTES ============ */
-function pendientesDePago() { return regs.filter(r => r.tipo === 'compra' && r.pago === 'Pendiente').sort((a, b) => a.fecha.localeCompare(b.fecha)); }
+function pendientesDePago() {
+  const t = todos(), pagados = new Set(t.filter(r => r.tipo === 'pago').map(r => r.idCompra));
+  return t.filter(r => r.tipo === 'compra' && r.pago === 'Pendiente' && !pagados.has(r.id)).sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
 function pintarPendientes() {
   const pp = pendientesDePago();
   if (!pp.length) { $('pendCuerpo').innerHTML = '<div class="hecho"><div class="ic">👍</div><p>No hay pagos pendientes.</p></div>'; return; }
@@ -496,11 +512,11 @@ function pintarPendientes() {
   }).join('');
 }
 function marcarPagado(id, medio) {
-  const c = regs.find(r => r.id === id); if (!c) return;
+  const c = regs.find(r => r.id === id) || regsHoja.find(r => r.id === id); if (!c) return;
   if (!cfg.quienActual) { alert('Primero toque su nombre en el inicio.'); return; }
   if (!confirm(`¿Ya le pagó ${pesos(c.total)} a ${c.campesino} por ${medio}?`)) return;
   const hoy = hoyISO();
-  c.pago = medio; c.pagadoEl = hoy;
+  c.pago = medio; c.pagadoEl = hoy; guardarHoja();
   regs.push({ id: nuevoId(), tipo: 'pago', fecha: hoy, quien: cfg.quienActual, creado: new Date().toISOString(), enviado: false,
               idCompra: c.id, fechaCompra: c.fecha, campesino: c.campesino, total: c.total, pago: medio, recibo: c.recibo });
   guardarTodo();
@@ -536,6 +552,7 @@ async function sincronizar(manual) {
     regs.forEach(r => { if (okIds.has(r.id)) r.enviado = true; });
     guardarTodo();
     ultimoError = '';
+    setTimeout(descargarHoja, 0);
     if (manual) alert('✅ Enviado: ' + j.ids.length + ' registros.');
   } catch (e) {
     ultimoError = !navigator.onLine ? 'sin señal'
@@ -552,6 +569,28 @@ async function sincronizar(manual) {
 window.addEventListener('online', () => sincronizar(false));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(false); });
 setInterval(() => { if (regs.some(r => !r.enviado)) sincronizar(false); }, 60 * 1000);
+
+/* ============ TRAER LO DE TODOS LOS CELULARES ============ */
+let bajando = false;
+async function descargarHoja() {
+  if (!cfg.url || !cfg.clave || !navigator.onLine || bajando) return;
+  bajando = true;
+  try {
+    const resp = await fetch(cfg.url + (cfg.url.includes('?') ? '&' : '?') + 'accion=todo&clave=' + encodeURIComponent(cfg.clave));
+    const j = await resp.json();
+    if (!j.ok || !Array.isArray(j.registros)) throw new Error(j.error || 'la hoja no devolvió registros');
+    regsHoja = j.registros; hojaHora = new Date().toISOString();
+    guardarHoja(); localStorage.setItem('moras_hoja_hora', hojaHora);
+    if (!$('v-resumen').classList.contains('oculto')) pintarResumen();
+    if (!$('v-pendientes').classList.contains('oculto')) pintarPendientes();
+    if (!$('v-inicio').classList.contains('oculto')) pintarInicio();
+  } catch (e) { /* sin señal o script viejo: se usa la última copia */ }
+  finally { bajando = false; }
+}
+async function actualizarTodo() { await sincronizar(false); await descargarHoja(); }
+window.addEventListener('online', descargarHoja);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') descargarHoja(); });
+setInterval(descargarHoja, 5 * 60 * 1000);
 
 /* ============ DIAGNÓSTICO ============ */
 async function diagnostico() {
@@ -629,13 +668,13 @@ function guardarAjustes() {
   cfg.quien = lineas('cfgQuien'); cfg.campesinos = lineas('cfgCampesinos'); cfg.cultivos = lineas('cfgCultivos'); cfg.compradores = lineas('cfgCompradores');
   cfg.uvt = numPesos($('cfgUvt').value) || DEF_CFG.uvt; cfg.url = $('cfgUrl').value.trim(); cfg.clave = $('cfgClave').value.trim();
   if (!cfg.quien.includes(cfg.quienActual)) cfg.quienActual = '';
-  guardarTodo(); alert('Ajustes guardados'); ir('inicio'); sincronizar(false);
+  guardarTodo(); alert('Ajustes guardados'); ir('inicio'); actualizarTodo();
 }
 
 /* ============ ARRANQUE ============ */
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 ir('inicio');
-sincronizar(false);
+actualizarTodo();
 </script>
 </body>
 </html>
